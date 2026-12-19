@@ -7,7 +7,7 @@ All inter-agent messages MUST conform to these schemas before processing.
 
 import logging
 import warnings
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -110,7 +110,7 @@ class AgentMessage(BaseModel):
         ..., description="The actual data payload to be verified"
     )
     timestamp: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         description="ISO 8601 timestamp of message creation",
     )
     metadata: dict[str, Any] | None = Field(
@@ -149,7 +149,7 @@ class VerificationVerdict(BaseModel):
         default=None, description="Which verification engine handled the check"
     )
     verified_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         description="Timestamp of the verification",
     )
     details: dict[str, Any] | None = Field(

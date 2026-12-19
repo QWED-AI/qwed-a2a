@@ -487,7 +487,7 @@ class A2AVerificationInterceptor:
                 asyncio.shield(result),
                 timeout=self.config.engine_timeout_seconds,
             )
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             # From 3.11 asyncio.TimeoutError is the builtin TimeoutError, so an
             # engine that itself raised one lands here too: report that as the
             # engine error it is, not as the budget running out.
