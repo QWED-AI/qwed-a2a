@@ -2,8 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Python 3.11 or later is required. Every fastapi and starlette release that
+  fixes the Security findings below requires Python 3.11, and Python 3.10 reached its
+  end of life in October 2026.
+
 ### Security
 
+- fastapi 0.168.3 and starlette 1.11.1 (SNYK-PYTHON-FASTAPI-23787148,
+  SNYK-PYTHON-STARLETTE-24583851). httpx is a dev extra with no released fix
+  for CVE-2026-142228; `.snyk` ignores that finding until 2027-03-19.
 - [#33](https://github.com/QWED-AI/qwed-a2a/issues/33) `max_payload_size_bytes`
   is now enforced (it was declared but never read).
   - `POST /a2a/intercept` rejects bodies over the limit + 64 KiB envelope
