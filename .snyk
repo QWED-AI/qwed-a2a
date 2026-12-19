@@ -4,3 +4,13 @@ exclude:
     - 'tests/**'
     - 'docs/**'
     - '.github/**'
+ignore:
+  SNYK-PYTHON-HTTPX-23352778:
+    - '*':
+        reason: >-
+          httpx is a dev extra only, used by one test through ASGITransport against
+          the app itself, with no network. The published package does not depend
+          on it. Every httpx version is affected (CVE-2026-142228) and the fix is
+          not released yet; remove this entry when it is.
+        expires: 2027-03-19T00:00:00.000Z
+        created: 2026-12-19T00:00:00.000Z
