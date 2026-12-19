@@ -10,6 +10,7 @@ annotated-types==0.8.0
     # via pydantic
 anyio==4.15.1
     # via
+    #   fastapi
     #   httpx
     #   starlette
 black==26.10.1
@@ -27,7 +28,7 @@ coverage[toml]==7.16.2
     # via pytest-cov
 cryptography==50.0.2
     # via qwed-a2a (pyproject.toml)
-fastapi==0.162.5
+fastapi==0.168.3
     # via qwed-a2a (pyproject.toml)
 h11==0.16.0
     # via httpcore
@@ -95,7 +96,7 @@ ruff==0.16.10
     # via qwed-a2a (pyproject.toml)
 sentry-sdk==2.72.0
     # via qwed-a2a (pyproject.toml)
-starlette==1.6.0
+starlette==1.11.1
     # via fastapi
 typing-extensions==4.16.0
     # via
