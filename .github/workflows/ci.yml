@@ -77,7 +77,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # A pull request could commit these files; only the test job's count.
+      # A pull request could commit these files, or symlinks that extraction
+      # would write through; only the test job's reports count.
       - name: Remove reports from the checkout
         run: rm -rf test-results.xml coverage.xml
 
