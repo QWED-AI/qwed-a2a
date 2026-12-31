@@ -294,6 +294,10 @@ Through the interceptor and `/a2a/intercept`, every refusal returns the same `bl
 - **Map spray prevention:** Rate-limit state is only allocated **after** allowlist checks pass
 
 ```python
+from qwed_a2a.protocol.endpoints import configure_interceptor
+from qwed_a2a.protocol.schema import InterceptorConfig
+from qwed_a2a.security.trust_boundary import TrustBoundary
+
 # 60/min per pair, at most 300/min per sender across all receivers
 boundary = TrustBoundary(max_requests_per_minute=60, max_sender_requests_per_minute=300)
 
