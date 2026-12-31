@@ -4,6 +4,20 @@
 
 ### Security
 
+- fastapi 0.168.3 and starlette 1.11.2 (SNYK-PYTHON-FASTAPI-23787148,
+  SNYK-PYTHON-STARLETTE-24583851, SNYK-PYTHON-STARLETTE-24633707). httpx is a
+  dev extra with no released fix for CVE-2026-142228; `.snyk` ignores that
+  finding until 2027-03-19.
+- [#121](https://github.com/QWED-AI/qwed-a2a/issues/121) Trust rejections
+  from the interceptor and `/a2a/intercept` no longer say which check
+  failed. Every refusal (blocklists, allowlist, sender and receiver scopes,
+  expired grants, rate limit) returns the same reason,
+  `Trust boundary violation: communication not permitted`, so the reason no
+  longer discloses scope details, the configured rate limit or which list a
+  sender is on. The specific cause is logged as a warning with the trace
+  ID. Whether a message is allowed or blocked is still visible to the
+  caller. `TrustBoundary.evaluate()` still returns the detailed reason to
+  library code.
 - [#33](https://github.com/QWED-AI/qwed-a2a/issues/33) `max_payload_size_bytes`
   is now enforced (it was declared but never read).
   - `POST /a2a/intercept` rejects bodies over the limit + 64 KiB envelope
@@ -40,6 +54,9 @@
 
 ### Breaking
 
+- Python 3.11 or later is required, so installs on Python 3.10 fail. Every
+  fastapi and starlette release that fixes the Security findings above requires
+  Python 3.11, and Python 3.10 reached its end of life in October 2026.
 - [#13](https://github.com/QWED-AI/qwed-a2a/issues/13) `forwarded` verdict
   renamed to `verified`, and the logic guard no longer returns it.
   - The finance guard's pass is now `verified` (wire value `"verified"` in
