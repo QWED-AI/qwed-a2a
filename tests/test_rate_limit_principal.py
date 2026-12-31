@@ -185,13 +185,15 @@ class TestSenderCap:
     def test_zero_limit_refuses_everything(self, clock):
         tb = TrustBoundary(max_requests_per_minute=0, default_allow=True)
         assert not _allowed(tb, ATTACKER, PEER)
-        assert tb._rate_limits == {} and tb._sender_limits == {}
+        assert tb._rate_limits == {}
+        assert tb._sender_limits == {}
 
     def test_rejected_by_trust_allocates_nothing(self, clock):
         tb = _boundary()
         for i in range(100):
             assert not _allowed(tb, f"stranger-{i}", PEER)
-        assert tb._rate_limits == {} and tb._sender_limits == {}
+        assert tb._rate_limits == {}
+        assert tb._sender_limits == {}
 
 
 class TestIsolation:
@@ -211,7 +213,8 @@ class TestIsolation:
             if tick % 20 == 0:
                 victim_results.append(_allowed(tb, VICTIM, PEER))
             clock.advance(0.25)
-        assert victim_results and all(victim_results)
+        assert len(victim_results) == 36
+        assert all(victim_results)
 
     @pytest.mark.parametrize(
         "lookalike",
@@ -377,9 +380,10 @@ class TestLibraryMode:
     )
     async def test_invalid_authenticated_sender_raises(self, crypto_service, bad):
         interceptor = A2AVerificationInterceptor(crypto_service=crypto_service)
+        message = _message()
         with pytest.raises(ValueError):
             await interceptor.intercept(
-                _message(), trace_id="t_bad", authenticated_sender=bad
+                message, trace_id="t_bad", authenticated_sender=bad
             )
 
     async def test_unauthenticated_call_is_logged_once_a_minute(
@@ -535,7 +539,8 @@ class TestHttp:
         for _ in range(LIMIT + 5):
             assert self._post(client, key=key).status_code == 401
         tb = ep.get_interceptor().trust
-        assert tb._sender_limits == {} and tb._rate_limits == {}
+        assert tb._sender_limits == {}
+        assert tb._rate_limits == {}
         assert self._post(client, key="key-victim").json()["status"] == "unverifiable"
 
     def test_spoofed_body_sender_spends_own_budget(self, client):
