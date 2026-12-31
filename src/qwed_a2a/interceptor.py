@@ -45,6 +45,10 @@ _ENGINE_WORKERS = 4
 # capped, so a stalled pool cannot accumulate queued messages without bound;
 # beyond the cap a run is refused at once (fail closed).
 _ENGINE_QUEUE = 32
+# The only reason a caller sees for a trust rejection (#121). Blocklist,
+# allowlist, scope and rate-limit rejections all read the same, so a caller
+# cannot map the trust policy; the specific cause goes to the server log.
+TRUST_REJECTION_REASON = "Trust boundary violation: communication not permitted"
 
 
 class _EngineBusyError(Exception):
@@ -315,10 +319,15 @@ class A2AVerificationInterceptor:
             payload_type=message.payload_type.value,
         )
         if not allowed:
+            logger.warning(
+                "Trust boundary rejection (trace_id=%s): %s",
+                trace_id,
+                rejection_reason,
+            )
             verdict = self._build_verdict(
                 trace_id=trace_id,
                 status=VerdictStatus.BLOCKED,
-                reason=f"Trust boundary violation: {rejection_reason}",
+                reason=TRUST_REJECTION_REASON,
                 engine="trust_boundary",
                 message=message,
             )
