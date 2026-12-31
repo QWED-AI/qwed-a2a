@@ -6,13 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+# The test job builds and runs the pull request's code, so it holds no
+# secrets and no id-token (#131). Uploads happen in the report job, which
+# never runs that code.
+permissions:
+  contents: read
+
 jobs:
   test:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    env:
-      MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN }}
     strategy:
       matrix:
         python-version: ['3.11', '3.12']
@@ -43,22 +47,62 @@ jobs:
             --tb=short \
             --junitxml=test-results.xml
 
+      - name: Keep the reports for the report job
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ matrix.python-version }}
+          path: |
+            test-results.xml
+            coverage.xml
+          if-no-files-found: ignore
+          retention-days: 5
+
+  report:
+    name: report (${{ matrix.python-version }})
+    needs: test
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      id-token: write # Mergify trades it for a one-hour token for this repo; no stored key
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.12']
+
+    steps:
+      # Only for Codecov's source paths: nothing from the checkout runs here.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the reports
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reports-${{ matrix.python-version }}
+
       - name: Upload coverage to Codecov
-        if: matrix.python-version == '3.11'
+        if: matrix.python-version == '3.11' && hashFiles('coverage.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v5
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+          # Tokenless: the repository is public and has no CODECOV_TOKEN.
           files: ./coverage.xml
           flags: unittests
           name: qwed-a2a
           fail_ci_if_error: false
 
+      # Runs for pull requests from forks get no ID token, so skip those.
       - name: Upload test results to Mergify CI Insights
+        if: >-
+          hashFiles('test-results.xml') != '' &&
+          (!github.event.pull_request ||
+           github.event.pull_request.head.repo.full_name == github.repository)
         uses: Mergifyio/gha-mergify-ci@3e27803e755f0cc9755dca391c0aefe8c08bfaea # v53
-        if: ${{ always() && env.MERGIFY_TOKEN != '' }}
         with:
-          token: ${{ secrets.MERGIFY_TOKEN }}
           report_path: test-results.xml
+          job_name: test (${{ matrix.python-version }})
 
   lint:
     permissions:
