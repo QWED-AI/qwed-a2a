@@ -4,6 +4,31 @@
 
 ### Security
 
+- [#120](https://github.com/QWED-AI/qwed-a2a/issues/120) Rate limits are
+  keyed on the authenticated sender.
+  - New per-sender limit across all receivers,
+    `TrustBoundary(max_sender_requests_per_minute=...)`, which defaults to
+    `max_requests_per_minute` (60). Before, each (sender, receiver) pair
+    started with a full bucket, so a caller switching `receiver_agent_id`
+    on every request was never limited and grew the bucket map.
+    **Behaviour change:** a sender that sends more than 60 messages a
+    minute in total across several receivers is now limited; raise
+    `max_sender_requests_per_minute` if that is expected.
+  - New `InterceptorConfig` fields `max_requests_per_minute` (default 60)
+    and `max_sender_requests_per_minute` (default `None`, meaning the pair
+    limit), both integers from 1 to 1,000,000. They set the limits of the
+    `TrustBoundary` the interceptor builds, so the HTTP gateway can be
+    tuned with `configure_interceptor()`. A `trust_boundary` passed in
+    explicitly keeps its own limits.
+  - A refused request consumes no tokens, allocates no bucket and no longer
+    keeps a bucket from idle eviction.
+  - New `intercept(..., authenticated_sender=...)` keyword. The HTTP
+    endpoint passes the API key's agent. The interceptor then works on its
+    own copy of the message, so a caller changing its object mid-request
+    cannot change the signed sender. Library callers that omit it are
+    logged as unauthenticated, at most once a minute per interceptor. An
+    invalid value (empty, over 256 characters, control characters) raises
+    `ValueError`.
 - fastapi 0.168.3 and starlette 1.11.2 (SNYK-PYTHON-FASTAPI-23787148,
   SNYK-PYTHON-STARLETTE-24583851, SNYK-PYTHON-STARLETTE-24633707). httpx is a
   dev extra with no released fix for CVE-2026-142228; `.snyk` ignores that

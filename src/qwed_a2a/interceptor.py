@@ -50,6 +50,9 @@ _ENGINE_QUEUE = 32
 # cannot map the trust policy; the specific cause goes to the server log.
 TRUST_REJECTION_REASON = "Trust boundary violation: communication not permitted"
 
+# At most one "unauthenticated sender" warning per interceptor per minute.
+_UNAUTHENTICATED_WARN_INTERVAL = 60.0
+
 
 class _EngineBusyError(Exception):
     """Every engine slot (running or queued) is taken; the run was refused."""
@@ -222,13 +225,19 @@ class A2AVerificationInterceptor:
         trust_boundary: TrustBoundary | None = None,
     ):
         self.config = config or InterceptorConfig()
-        self.trust = trust_boundary or TrustBoundary(default_allow=False)
+        self.trust = trust_boundary or TrustBoundary(
+            max_requests_per_minute=self.config.max_requests_per_minute,
+            max_sender_requests_per_minute=self.config.max_sender_requests_per_minute,
+            default_allow=False,
+        )
         # Dedicated pool so engine runs never queue behind (or starve) other
         # users of the loop's default executor (#122).
         self._engine_executor = ThreadPoolExecutor(
             max_workers=_ENGINE_WORKERS, thread_name_prefix="qwed-a2a-engine"
         )
         self._engine_slots = threading.BoundedSemaphore(_ENGINE_WORKERS + _ENGINE_QUEUE)
+        self._unauthenticated_warned_at: float | None = None
+        self._unauthenticated_warn_lock = threading.Lock()
 
         # Sync trusted agents from configuration into the TrustBoundary allowlist
         if self.config.trusted_agents:
@@ -258,11 +267,54 @@ class A2AVerificationInterceptor:
         """
         self._engine_executor.shutdown(wait=False)
 
+    def _bind_sender(
+        self, message: AgentMessage, authenticated_sender: str | None
+    ) -> AgentMessage:
+        """Bind the message to the authenticated sender, if one is given (#120).
+
+        Without one, ``sender_agent_id`` is an unauthenticated claim: trust,
+        rate limits and metrics are keyed on whatever the caller wrote, so a
+        caller naming another agent spends that agent's budget. That is
+        logged, at most once a minute per interceptor.
+        """
+        if authenticated_sender is None:
+            now = time.monotonic()
+            with self._unauthenticated_warn_lock:
+                last = self._unauthenticated_warned_at
+                warn = last is None or now - last >= _UNAUTHENTICATED_WARN_INTERVAL
+                if warn:
+                    self._unauthenticated_warned_at = now
+            if warn:
+                logger.warning(
+                    "intercept() called without authenticated_sender: "
+                    "sender_agent_id is unauthenticated, and trust, rate "
+                    "limits and metrics are keyed on the caller's claim."
+                )
+            return message
+        # Same rules as AgentMessage.sender_agent_id: model_copy skips them.
+        if (
+            not isinstance(authenticated_sender, str)
+            or not 1 <= len(authenticated_sender) <= 256
+            or any(ord(c) < 32 for c in authenticated_sender)
+            or not authenticated_sender.strip()
+        ):
+            raise ValueError(
+                "authenticated_sender must be a 1-256 character agent ID "
+                "without control characters"
+            )
+        # Always a copy, even when the IDs already match: the caller keeps its
+        # object across the engine await and could change the sender there.
+        return message.model_copy(
+            update={"sender_agent_id": authenticated_sender.strip()}
+        )
+
     @trace_intercept
     async def intercept(
         self,
         message: AgentMessage,
         trace_id: str,
+        *,
+        authenticated_sender: str | None = None,
     ) -> VerificationVerdict:
         """
         Primary entrypoint: intercept and verify an agent message.
@@ -270,16 +322,21 @@ class A2AVerificationInterceptor:
         Args:
             message: Validated AgentMessage to process.
             trace_id: Caller-provided deterministic trace ID for this intercept.
+            authenticated_sender: The sender identity the caller has
+                authenticated. It replaces ``message.sender_agent_id`` for
+                trust, rate limiting, metrics and the attestation.
 
-        Note on identity (#83): over HTTP, the endpoint authenticates the
-        caller and overrides ``message.sender_agent_id`` before calling
-        here. Direct library callers get no such override — they own
-        identity binding and must not feed untrusted IDs.
+        Note on identity (#83, #120): over HTTP, the endpoint authenticates
+        the caller and passes its agent as ``authenticated_sender``. Library
+        callers that omit it are logged as unauthenticated; the body's
+        ``sender_agent_id`` is then trusted as given, so they must not feed
+        untrusted IDs.
 
         Returns:
             VerificationVerdict with status, attestation, and audit trace.
         """
         start_time = time.perf_counter()
+        message = self._bind_sender(message, authenticated_sender)
 
         # --- Step 0: Enforce payload size (#33) ---
         # Over HTTP the router rejects oversized bodies before parsing; this

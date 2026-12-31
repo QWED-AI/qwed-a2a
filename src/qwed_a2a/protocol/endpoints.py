@@ -317,7 +317,9 @@ async def intercept_message(
             message.sender_agent_id = agent_id
         interceptor = get_interceptor()
         trace_id = f"a2a_{uuid.uuid4().hex[:12]}"
-        verdict = await interceptor.intercept(message, trace_id=trace_id)
+        verdict = await interceptor.intercept(
+            message, trace_id=trace_id, authenticated_sender=agent_id
+        )
         return verdict.model_dump(mode="json")
     except RuntimeError as exc:
         logger.error("Interceptor runtime error: %s", exc)
