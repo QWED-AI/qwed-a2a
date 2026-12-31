@@ -225,7 +225,11 @@ class A2AVerificationInterceptor:
         trust_boundary: TrustBoundary | None = None,
     ):
         self.config = config or InterceptorConfig()
-        self.trust = trust_boundary or TrustBoundary(default_allow=False)
+        self.trust = trust_boundary or TrustBoundary(
+            max_requests_per_minute=self.config.max_requests_per_minute,
+            max_sender_requests_per_minute=self.config.max_sender_requests_per_minute,
+            default_allow=False,
+        )
         # Dedicated pool so engine runs never queue behind (or starve) other
         # users of the loop's default executor (#122).
         self._engine_executor = ThreadPoolExecutor(
@@ -233,6 +237,7 @@ class A2AVerificationInterceptor:
         )
         self._engine_slots = threading.BoundedSemaphore(_ENGINE_WORKERS + _ENGINE_QUEUE)
         self._unauthenticated_warned_at: float | None = None
+        self._unauthenticated_warn_lock = threading.Lock()
 
         # Sync trusted agents from configuration into the TrustBoundary allowlist
         if self.config.trusted_agents:
@@ -274,9 +279,12 @@ class A2AVerificationInterceptor:
         """
         if authenticated_sender is None:
             now = time.monotonic()
-            last = self._unauthenticated_warned_at
-            if last is None or now - last >= _UNAUTHENTICATED_WARN_INTERVAL:
-                self._unauthenticated_warned_at = now
+            with self._unauthenticated_warn_lock:
+                last = self._unauthenticated_warned_at
+                warn = last is None or now - last >= _UNAUTHENTICATED_WARN_INTERVAL
+                if warn:
+                    self._unauthenticated_warned_at = now
+            if warn:
                 logger.warning(
                     "intercept() called without authenticated_sender: "
                     "sender_agent_id is unauthenticated, and trust, rate "
@@ -294,10 +302,11 @@ class A2AVerificationInterceptor:
                 "authenticated_sender must be a 1-256 character agent ID "
                 "without control characters"
             )
-        principal = authenticated_sender.strip()
-        if message.sender_agent_id == principal:
-            return message
-        return message.model_copy(update={"sender_agent_id": principal})
+        # Always a copy, even when the IDs already match: the caller keeps its
+        # object across the engine await and could change the sender there.
+        return message.model_copy(
+            update={"sender_agent_id": authenticated_sender.strip()}
+        )
 
     @trace_intercept
     async def intercept(

@@ -296,6 +296,9 @@ Through the interceptor and `/a2a/intercept`, every refusal returns the same `bl
 ```python
 # 60/min per pair, at most 300/min per sender across all receivers
 boundary = TrustBoundary(max_requests_per_minute=60, max_sender_requests_per_minute=300)
+
+# Same limits for the HTTP gateway's interceptor
+configure_interceptor(InterceptorConfig(max_sender_requests_per_minute=300))
 ```
 
 ---
@@ -480,6 +483,8 @@ qwed-a2a/
 | `block_on_error` | `bool` | `True` | **Deprecated, no effect.** Engine errors always fail closed with `ERROR`; setting `False` emits a `DeprecationWarning` and logs a warning |
 | `max_payload_size_bytes` | `int` | `1,048,576` | Maximum payload size (1 MiB; allowed range 1 KiB-10 MiB). Enforced on the HTTP body (413) and in `intercept()` (`blocked`); see [Request size limits](#request-size-limits) |
 | `engine_timeout_seconds` | `float` | `5.0` | Wall-clock budget per engine run (greater than 0, at most 60 s); exceeding it fails closed with `ERROR` (engine `engine_timeout`). See [Engine execution budget](#engine-execution-budget) |
+| `max_requests_per_minute` | `int` | `60` | Rate limit per (sender, receiver) pair (1 to 1,000,000). Used when the interceptor builds its own `TrustBoundary`, as the HTTP gateway does |
+| `max_sender_requests_per_minute` | `int \| None` | `None` | Rate limit on a sender's total across all receivers (1 to 1,000,000); `None` means `max_requests_per_minute`. Same scope as above |
 | `trusted_agents` | `List[str]` | `None` | Agent IDs pre-added to the trust boundary allowlist |
 
 ---

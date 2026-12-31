@@ -13,14 +13,23 @@ Rate limits are keyed on the authenticated principal (#120).
 
 import json
 import logging
+import sys
+import threading
 
+import jwt as pyjwt
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from qwed_a2a.interceptor import A2AVerificationInterceptor
 from qwed_a2a.protocol import endpoints as ep
-from qwed_a2a.protocol.schema import AgentMessage, PayloadType, VerdictStatus
+from qwed_a2a.protocol.schema import (
+    AgentMessage,
+    InterceptorConfig,
+    PayloadType,
+    VerdictStatus,
+)
 from qwed_a2a.security import trust_boundary as trust_module
 from qwed_a2a.security.trust_boundary import TokenBucket, TrustBoundary
 from qwed_a2a.utils.telemetry import get_metrics
@@ -296,6 +305,53 @@ class TestLibraryMode:
         )
         assert set(tb._sender_limits) == {ATTACKER}
 
+    async def test_signed_verdict_carries_authenticated_sender(
+        self, crypto_service, valid_financial_message
+    ):
+        tb = _boundary()
+        interceptor = A2AVerificationInterceptor(
+            crypto_service=crypto_service, trust_boundary=tb
+        )
+        body_sender = valid_financial_message.sender_agent_id
+        verdict = await interceptor.intercept(
+            valid_financial_message, trace_id="t_jwt", authenticated_sender=ATTACKER
+        )
+        assert verdict.status == VerdictStatus.VERIFIED
+        claims = pyjwt.decode(
+            verdict.attestation_jwt, options={"verify_signature": False}
+        )
+        assert claims["qwed_a2a"]["sender"] == ATTACKER
+        assert valid_financial_message.sender_agent_id == body_sender
+
+    async def test_caller_mutation_during_engine_does_not_reach_signing(
+        self, crypto_service, valid_financial_message, monkeypatch
+    ):
+        """Even when the body already names the authenticated sender, the
+        interceptor works on its own copy, so the caller changing its
+        object mid-request changes nothing."""
+        tb = _boundary()
+        interceptor = A2AVerificationInterceptor(
+            crypto_service=crypto_service, trust_boundary=tb
+        )
+        message = valid_financial_message.model_copy(
+            update={"sender_agent_id": ATTACKER}
+        )
+        original = interceptor._verify_financial
+
+        def mutate_then_verify(payload):
+            message.sender_agent_id = VICTIM
+            return original(payload)
+
+        monkeypatch.setattr(interceptor, "_verify_financial", mutate_then_verify)
+        verdict = await interceptor.intercept(
+            message, trace_id="t_mut", authenticated_sender=ATTACKER
+        )
+        claims = pyjwt.decode(
+            verdict.attestation_jwt, options={"verify_signature": False}
+        )
+        assert claims["qwed_a2a"]["sender"] == ATTACKER
+        assert dict(get_metrics().by_sender) == {ATTACKER: 1}
+
     async def test_max_length_authenticated_sender_is_accepted(self, crypto_service):
         interceptor = A2AVerificationInterceptor(crypto_service=crypto_service)
         verdict = await interceptor.intercept(
@@ -357,6 +413,91 @@ class TestLibraryMode:
         assert not any(
             "without authenticated_sender" in r.getMessage() for r in caplog.records
         )
+
+
+def test_unauthenticated_warning_is_once_across_threads(crypto_service, caplog):
+    interceptor = A2AVerificationInterceptor(crypto_service=crypto_service)
+    message = _message()
+    start = threading.Barrier(16)
+    previous = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+
+    def call():
+        start.wait()
+        for _ in range(50):
+            interceptor._bind_sender(message, None)
+
+    try:
+        with caplog.at_level(logging.WARNING):
+            threads = [threading.Thread(target=call, daemon=True) for _ in range(16)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+    finally:
+        sys.setswitchinterval(previous)
+    assert not any(t.is_alive() for t in threads)
+    warned = [
+        r for r in caplog.records if "without authenticated_sender" in r.getMessage()
+    ]
+    assert len(warned) == 1
+
+
+class TestConfig:
+    def test_defaults(self):
+        config = InterceptorConfig()
+        assert config.max_requests_per_minute == 60
+        assert config.max_sender_requests_per_minute is None
+
+    def test_interceptor_builds_boundary_from_config(self, crypto_service):
+        config = InterceptorConfig(
+            max_requests_per_minute=10, max_sender_requests_per_minute=25
+        )
+        tb = A2AVerificationInterceptor(
+            config=config, crypto_service=crypto_service
+        ).trust
+        assert tb.max_requests_per_minute == 10
+        assert tb.max_sender_requests_per_minute == 25
+        assert tb.default_allow is False
+
+    def test_sender_limit_defaults_to_pair_limit(self, crypto_service):
+        config = InterceptorConfig(max_requests_per_minute=10)
+        tb = A2AVerificationInterceptor(
+            config=config, crypto_service=crypto_service
+        ).trust
+        assert tb.max_sender_requests_per_minute == 10
+
+    def test_explicit_boundary_wins(self, crypto_service):
+        mine = TrustBoundary(max_requests_per_minute=3)
+        config = InterceptorConfig(max_requests_per_minute=10)
+        interceptor = A2AVerificationInterceptor(
+            config=config, crypto_service=crypto_service, trust_boundary=mine
+        )
+        assert interceptor.trust is mine
+
+    def test_gateway_reconfigure_applies_limits(self, monkeypatch):
+        monkeypatch.delenv("QWED_A2A_TRUSTED_AGENTS", raising=False)
+        ep.configure_interceptor(InterceptorConfig(max_sender_requests_per_minute=500))
+        assert ep.get_interceptor().trust.max_sender_requests_per_minute == 500
+
+    @pytest.mark.parametrize(
+        "field", ["max_requests_per_minute", "max_sender_requests_per_minute"]
+    )
+    @pytest.mark.parametrize("value", [1, 1_000_000])
+    def test_bounds_accepted(self, field, value):
+        assert getattr(InterceptorConfig(**{field: value}), field) == value
+
+    @pytest.mark.parametrize(
+        "field", ["max_requests_per_minute", "max_sender_requests_per_minute"]
+    )
+    @pytest.mark.parametrize("value", [0, -1, 1_000_001, True, 1.5, 60.0, "60"])
+    def test_bad_values_rejected(self, field, value):
+        with pytest.raises(ValidationError):
+            InterceptorConfig(**{field: value})
+
+    def test_pair_limit_cannot_be_none(self):
+        with pytest.raises(ValidationError):
+            InterceptorConfig(max_requests_per_minute=None)
 
 
 class TestHttp:

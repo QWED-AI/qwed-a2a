@@ -62,11 +62,15 @@ class TokenBucket:
 
     def available(self, now: float) -> float:
         """Tokens available at ``now``, refill included, without consuming."""
-        elapsed = max(0.0, now - self.last_refill)
+        elapsed = now - self.last_refill
+        if elapsed <= 0.0:
+            return self.tokens
         return min(self.capacity, self.tokens + elapsed * self.refill_rate)
 
-    def can_consume(self, now: float) -> bool:
-        return self.available(now) >= 1.0
+    def spend(self, available: float, now: float) -> None:
+        """Take one token, given ``available(now)`` (>= 1) from the caller."""
+        self.tokens = available - 1.0
+        self.last_refill = now
 
     def consume(self, now: float) -> bool:
         """
@@ -79,8 +83,7 @@ class TokenBucket:
         tokens = self.available(now)
         if tokens < 1.0:
             return False
-        self.tokens = tokens - 1.0
-        self.last_refill = now
+        self.spend(tokens, now)
         return True
 
 
@@ -455,30 +458,36 @@ class TrustBoundary:
         self._evict_cold_buckets(now_mono)
 
         sender_bucket = self._sender_limits.get(sender_id)
-        if sender_bucket is None:
+        new_sender = sender_bucket is None
+        if new_sender:
             sender_bucket = self._new_bucket(
                 self.max_sender_requests_per_minute, now_mono
             )
-        if not sender_bucket.can_consume(now_mono):
+        sender_tokens = sender_bucket.available(now_mono)
+        if sender_tokens < 1.0:
             return False, (
                 f"Sender rate limit exceeded for {_redact(sender_id)}: "
                 f"{self.max_sender_requests_per_minute}/minute"
             )
 
         pair_bucket = self._rate_limits.get(pair)
-        if pair_bucket is None:
+        new_pair = pair_bucket is None
+        if new_pair:
             pair_bucket = self._new_bucket(self.max_requests_per_minute, now_mono)
-        if not pair_bucket.can_consume(now_mono):
+        pair_tokens = pair_bucket.available(now_mono)
+        if pair_tokens < 1.0:
             return False, (
                 f"Rate limit exceeded for {_redact(sender_id)}"
                 f"->{_redact(receiver_id)}: "
                 f"{self.max_requests_per_minute}/minute"
             )
 
-        sender_bucket.consume(now_mono)
-        pair_bucket.consume(now_mono)
-        self._sender_limits[sender_id] = sender_bucket
-        self._rate_limits[pair] = pair_bucket
+        sender_bucket.spend(sender_tokens, now_mono)
+        pair_bucket.spend(pair_tokens, now_mono)
+        if new_sender:
+            self._sender_limits[sender_id] = sender_bucket
+        if new_pair:
+            self._rate_limits[pair] = pair_bucket
         return True, None
 
     _SKIP = object()

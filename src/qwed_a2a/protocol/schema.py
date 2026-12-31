@@ -204,6 +204,27 @@ class InterceptorConfig(BaseModel):
             "Exceeding it fails closed with an ERROR verdict."
         ),
     )
+    max_requests_per_minute: int = Field(
+        default=60,
+        ge=1,
+        le=1_000_000,
+        strict=True,
+        description=(
+            "Rate limit for each (sender, receiver) pair. Used when the "
+            "interceptor builds its own TrustBoundary."
+        ),
+    )
+    max_sender_requests_per_minute: int | None = Field(
+        default=None,
+        ge=1,
+        le=1_000_000,
+        strict=True,
+        description=(
+            "Rate limit on a sender's total traffic across all receivers "
+            "(#120); None means max_requests_per_minute. Used when the "
+            "interceptor builds its own TrustBoundary."
+        ),
+    )
     trusted_agents: list[str] | None = Field(
         default=None,
         description=(

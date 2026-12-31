@@ -14,10 +14,18 @@
     **Behaviour change:** a sender that sends more than 60 messages a
     minute in total across several receivers is now limited; raise
     `max_sender_requests_per_minute` if that is expected.
+  - New `InterceptorConfig` fields `max_requests_per_minute` (default 60)
+    and `max_sender_requests_per_minute` (default `None`, meaning the pair
+    limit), both integers from 1 to 1,000,000. They set the limits of the
+    `TrustBoundary` the interceptor builds, so the HTTP gateway can be
+    tuned with `configure_interceptor()`. A `trust_boundary` passed in
+    explicitly keeps its own limits.
   - A refused request consumes no tokens, allocates no bucket and no longer
     keeps a bucket from idle eviction.
   - New `intercept(..., authenticated_sender=...)` keyword. The HTTP
-    endpoint passes the API key's agent. Library callers that omit it are
+    endpoint passes the API key's agent. The interceptor then works on its
+    own copy of the message, so a caller changing its object mid-request
+    cannot change the signed sender. Library callers that omit it are
     logged as unauthenticated, at most once a minute per interceptor. An
     invalid value (empty, over 256 characters, control characters) raises
     `ValueError`.
