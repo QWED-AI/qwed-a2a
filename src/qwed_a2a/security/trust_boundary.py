@@ -3,7 +3,7 @@ QWED A2A Trust Boundary Enforcement.
 
 Implements zero-trust execution isolation for inter-agent communication.
 Manages agent allowlists, blocklists, and token-bucket rate limiting
-with automatic eviction of cold pairs.
+(per sender and per pair) with automatic eviction of idle buckets.
 """
 
 import functools

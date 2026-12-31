@@ -94,7 +94,8 @@ class AgentMessage(BaseModel):
             "Unique identifier of the sending agent. Over HTTP, the "
             "authenticated API-key identity overrides this value — never "
             "trust it from the wire. Direct library callers own identity "
-            "binding: do not pass untrusted IDs."
+            "binding: pass intercept(authenticated_sender=...) or do not "
+            "pass untrusted IDs."
         ),
     )
     receiver_agent_id: str = Field(

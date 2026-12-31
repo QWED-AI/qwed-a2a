@@ -292,6 +292,7 @@ Through the interceptor and `/a2a/intercept`, every refusal returns the same `bl
 - **Refused requests cost nothing:** a refused request consumes no tokens and allocates no state.
 - **Eviction:** Buckets idle for 5 min are evicted to prevent memory exhaustion. Refused requests do not count as activity.
 - **Map spray prevention:** Rate-limit state is only allocated **after** allowlist checks pass
+- **Counts requests, not CPU time:** a limit of 60/min bounds how many messages are verified, not how long each takes. The time per message is bounded by `engine_timeout_seconds` (see [Engine execution budget](#engine-execution-budget)).
 
 ```python
 from qwed_a2a.protocol.endpoints import configure_interceptor

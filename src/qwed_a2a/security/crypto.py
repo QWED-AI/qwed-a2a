@@ -512,7 +512,8 @@ class A2ACryptoService:
       issuer (``verify_attestation``), bound to the request context.
     - Does NOT verify signatures from sending agents: no sender-signature
       check exists. Over HTTP, sender identity comes from the per-agent API
-      key (#106); library callers own identity binding (#83).
+      key (#106); library callers own identity binding (#83) and pass it
+      as ``intercept(authenticated_sender=...)`` (#120).
     - Manages ECDSA P-256 key pairs.
     - Enforces jti replay prevention via JtiRegistry (consumption side;
       issuance dup-detection lives in a separate per-instance record so
