@@ -204,9 +204,9 @@ class TestHttpBodyLimit:
         interceptor = ep.get_interceptor()
         original = interceptor.intercept
 
-        async def spy(message, trace_id):
+        async def spy(message, trace_id, **kwargs):
             calls.append(trace_id)
-            return await original(message, trace_id=trace_id)
+            return await original(message, trace_id=trace_id, **kwargs)
 
         monkeypatch.setattr(interceptor, "intercept", spy)
         return calls

@@ -4,6 +4,23 @@
 
 ### Security
 
+- [#120](https://github.com/QWED-AI/qwed-a2a/issues/120) Rate limits are
+  keyed on the authenticated sender.
+  - New per-sender limit across all receivers,
+    `TrustBoundary(max_sender_requests_per_minute=...)`, which defaults to
+    `max_requests_per_minute` (60). Before, each (sender, receiver) pair
+    started with a full bucket, so a caller switching `receiver_agent_id`
+    on every request was never limited and grew the bucket map.
+    **Behaviour change:** a sender that sends more than 60 messages a
+    minute in total across several receivers is now limited; raise
+    `max_sender_requests_per_minute` if that is expected.
+  - A refused request consumes no tokens, allocates no bucket and no longer
+    keeps a bucket from idle eviction.
+  - New `intercept(..., authenticated_sender=...)` keyword. The HTTP
+    endpoint passes the API key's agent. Library callers that omit it are
+    logged as unauthenticated, at most once a minute per interceptor. An
+    invalid value (empty, over 256 characters, control characters) raises
+    `ValueError`.
 - fastapi 0.168.3 and starlette 1.11.2 (SNYK-PYTHON-FASTAPI-23787148,
   SNYK-PYTHON-STARLETTE-24583851, SNYK-PYTHON-STARLETTE-24633707). httpx is a
   dev extra with no released fix for CVE-2026-142228; `.snyk` ignores that

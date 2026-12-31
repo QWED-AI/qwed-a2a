@@ -53,26 +53,35 @@ def _locked(method):
 
 @dataclass
 class TokenBucket:
-    """Token-bucket rate limiter for a single agent pair."""
+    """Token-bucket rate limiter for one sender or one agent pair."""
 
     tokens: float
     capacity: float
     refill_rate: float  # tokens per second
     last_refill: float = 0.0
 
+    def available(self, now: float) -> float:
+        """Tokens available at ``now``, refill included, without consuming."""
+        elapsed = max(0.0, now - self.last_refill)
+        return min(self.capacity, self.tokens + elapsed * self.refill_rate)
+
+    def can_consume(self, now: float) -> bool:
+        return self.available(now) >= 1.0
+
     def consume(self, now: float) -> bool:
         """
         Try to consume one token. Returns True if allowed, False if rate-limited.
-        Automatically refills tokens based on elapsed time.
-        """
-        elapsed = now - self.last_refill
-        self.tokens = min(self.capacity, self.tokens + elapsed * self.refill_rate)
-        self.last_refill = now
 
-        if self.tokens >= 1.0:
-            self.tokens -= 1.0
-            return True
-        return False
+        A refused attempt leaves the bucket untouched (#120): it neither
+        refreshes ``last_refill`` (so failed traffic cannot keep a bucket
+        from idle eviction) nor changes the refill arithmetic.
+        """
+        tokens = self.available(now)
+        if tokens < 1.0:
+            return False
+        self.tokens = tokens - 1.0
+        self.last_refill = now
+        return True
 
 
 @dataclass
@@ -125,8 +134,22 @@ class TrustBoundary:
         self,
         max_requests_per_minute: int = 60,
         default_allow: bool = False,
+        max_sender_requests_per_minute: int | None = None,
     ):
+        """
+        Args:
+            max_requests_per_minute: Limit for each (sender, receiver) pair.
+            default_allow: Skip the sender allowlist (permissive mode).
+            max_sender_requests_per_minute: Limit on a sender's total traffic
+                across all receivers (#120). Defaults to
+                ``max_requests_per_minute``.
+        """
         self.max_requests_per_minute = max_requests_per_minute
+        self.max_sender_requests_per_minute = (
+            max_requests_per_minute
+            if max_sender_requests_per_minute is None
+            else max_sender_requests_per_minute
+        )
         self.default_allow = default_allow
         # Re-entrant: load_from_env calls trust_agent while holding it.
         self._lock = threading.RLock()
@@ -138,8 +161,10 @@ class TrustBoundary:
         # Pair-level controls
         self._blocked_pairs: set[tuple[str, str]] = set()
 
-        # Token-bucket rate limiting per agent pair
+        # Token-bucket rate limiting per agent pair, and per sender across
+        # all its receivers, so rotating receiver IDs cannot reset the limit.
         self._rate_limits: dict[tuple[str, str], TokenBucket] = {}
+        self._sender_limits: dict[str, TokenBucket] = {}
 
         # Eviction threshold: remove idle buckets after this many seconds
         self._eviction_ttl: float = 300.0  # 5 minutes
@@ -234,17 +259,31 @@ class TrustBoundary:
             logger.info("Trust expired: count=%d", len(expired))
 
     def _evict_cold_buckets(self, now: float) -> None:
-        """Remove token buckets for pairs idle beyond the TTL."""
+        """Remove token buckets for pairs and senders idle beyond the TTL.
+
+        A bucket refills completely within 60 s, so evicting it after the
+        longer TTL never hands back tokens it would not already have.
+        """
         if now - self._last_eviction < 60.0:
             return
         self._last_eviction = now
-        cold_pairs = [
-            pair
-            for pair, bucket in self._rate_limits.items()
-            if now - bucket.last_refill > self._eviction_ttl
-        ]
-        for pair in cold_pairs:
-            del self._rate_limits[pair]
+        for buckets in (self._rate_limits, self._sender_limits):
+            cold = [
+                key
+                for key, bucket in buckets.items()
+                if now - bucket.last_refill > self._eviction_ttl
+            ]
+            for key in cold:
+                del buckets[key]
+
+    @staticmethod
+    def _new_bucket(per_minute: int, now: float) -> TokenBucket:
+        return TokenBucket(
+            tokens=float(per_minute),
+            capacity=float(per_minute),
+            refill_rate=per_minute / 60.0,
+            last_refill=now,
+        )
 
     @staticmethod
     def _sender_scope_blocks(entry, receiver_id, payload_type):
@@ -408,27 +447,38 @@ class TrustBoundary:
         # scope-restricted entries remain inspectable during _check_trust.
         self._evict_expired_trust(now)
 
-        # Token-bucket rate limiting (only reached by allowed pairs)
+        # Token-bucket rate limiting (only reached by allowed pairs).
+        # Both the sender's total and the pair must have a token; a refused
+        # request consumes neither, and a new bucket is stored only once a
+        # request succeeds, so refused traffic allocates no state (#120).
         now_mono = time.monotonic()
         self._evict_cold_buckets(now_mono)
 
-        if pair not in self._rate_limits:
-            refill_rate = self.max_requests_per_minute / 60.0
-            self._rate_limits[pair] = TokenBucket(
-                tokens=float(self.max_requests_per_minute),
-                capacity=float(self.max_requests_per_minute),
-                refill_rate=refill_rate,
-                last_refill=now_mono,
+        sender_bucket = self._sender_limits.get(sender_id)
+        if sender_bucket is None:
+            sender_bucket = self._new_bucket(
+                self.max_sender_requests_per_minute, now_mono
+            )
+        if not sender_bucket.can_consume(now_mono):
+            return False, (
+                f"Sender rate limit exceeded for {_redact(sender_id)}: "
+                f"{self.max_sender_requests_per_minute}/minute"
             )
 
-        bucket = self._rate_limits[pair]
-        if not bucket.consume(now_mono):
+        pair_bucket = self._rate_limits.get(pair)
+        if pair_bucket is None:
+            pair_bucket = self._new_bucket(self.max_requests_per_minute, now_mono)
+        if not pair_bucket.can_consume(now_mono):
             return False, (
                 f"Rate limit exceeded for {_redact(sender_id)}"
                 f"->{_redact(receiver_id)}: "
                 f"{self.max_requests_per_minute}/minute"
             )
 
+        sender_bucket.consume(now_mono)
+        pair_bucket.consume(now_mono)
+        self._sender_limits[sender_id] = sender_bucket
+        self._rate_limits[pair] = pair_bucket
         return True, None
 
     _SKIP = object()

@@ -84,6 +84,32 @@ def test_rate_limit_not_exceeded_under_concurrency(
     assert len(admitted) == capacity
 
 
+@pytest.mark.parametrize("trial", range(5))
+def test_sender_cap_not_exceeded_under_concurrency(
+    tight_switching, frozen_clock, trial
+):
+    """16 threads x 20 requests, each to a fresh receiver: the sender's total
+    cap still admits exactly `capacity` (#120)."""
+    capacity = 50
+    boundary = TrustBoundary(max_requests_per_minute=capacity, default_allow=True)
+    admitted = []
+    lock = threading.Lock()
+
+    def hammer(thread_no):
+        def run():
+            for i in range(20):
+                ok, _ = boundary.evaluate("agent-a", f"rx-{thread_no}-{i}")
+                if ok:
+                    with lock:
+                        admitted.append(1)
+
+        return run
+
+    _run_concurrently([hammer(n) for n in range(16)])
+    assert len(admitted) == capacity
+    assert len(boundary._rate_limits) == capacity
+
+
 def test_concurrent_mutation_and_evaluation(tight_switching):
     """Trust grants, expiry eviction, revocation and bucket allocation from
     several threads at once raise nothing and leave consistent state."""

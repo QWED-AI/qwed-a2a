@@ -278,7 +278,8 @@ boundary.block_pair("agent-A", "agent-B")
 | 2 | Receiver on global blocklist? | **BLOCKED** |
 | 3 | Pair explicitly blocked? | **BLOCKED** |
 | 4 | (Strict mode) Neither in allowlist? | **BLOCKED** |
-| 5 | Token bucket has tokens? | **RATE LIMITED** |
+| 5 | Sender's total bucket has tokens? | **RATE LIMITED** |
+| 6 | Pair bucket has tokens? | **RATE LIMITED** |
 | ✅ | All passed | **ALLOWED** |
 
 Through the interceptor and `/a2a/intercept`, every refusal returns the same `blocked` verdict (engine `trust_boundary`, reason `Trust boundary violation: communication not permitted`), so the reason does not say which check failed. The specific cause is logged server-side with the trace ID. Whether a message is allowed or blocked is still visible to the caller. Direct `TrustBoundary.evaluate()` callers still get the detailed reason.
@@ -286,8 +287,16 @@ Through the interceptor and `/a2a/intercept`, every refusal returns the same `bl
 ### Token-Bucket Rate Limiting
 
 - **Algorithm:** Token bucket (not fixed-window) — smooth, fair enforcement
-- **Eviction:** Cold pairs (no requests for 5 min) are automatically evicted to prevent memory exhaustion
+- **Two limits:** each (sender, receiver) pair gets `max_requests_per_minute` (default 60), and each sender gets `max_sender_requests_per_minute` across all its receivers (defaults to `max_requests_per_minute`). A request needs a token from both, so switching `receiver_agent_id` does not reset the sender's limit.
+- **Keyed on the authenticated sender:** over HTTP the limits apply to the API key's agent, so a caller cannot spend another agent's budget by naming it in `sender_agent_id`, and requests without a valid key are refused (401) before any bucket is touched.
+- **Refused requests cost nothing:** a refused request consumes no tokens and allocates no state.
+- **Eviction:** Buckets idle for 5 min are evicted to prevent memory exhaustion. Refused requests do not count as activity.
 - **Map spray prevention:** Rate-limit state is only allocated **after** allowlist checks pass
+
+```python
+# 60/min per pair, at most 300/min per sender across all receivers
+boundary = TrustBoundary(max_requests_per_minute=60, max_sender_requests_per_minute=300)
+```
 
 ---
 
@@ -428,7 +437,13 @@ curl -X POST http://localhost:8000/a2a/intercept \
 The `X-API-Key` header selects the caller: the response is processed
 and attested as that key's agent even if `sender_agent_id` names
 someone else. Direct library callers (no HTTP) own identity binding
-themselves — never feed untrusted IDs to `intercept()`.
+themselves: pass the identity you authenticated as
+`intercept(message, trace_id=..., authenticated_sender=agent_id)`, and
+trust, rate limits, metrics and the attestation bind to it. Without it,
+`sender_agent_id` is an unauthenticated claim, so a caller naming
+another agent spends that agent's rate limit. The interceptor logs a
+warning (at most once a minute) when `authenticated_sender` is missing.
+Never feed untrusted IDs to `intercept()`.
 
 ---
 
