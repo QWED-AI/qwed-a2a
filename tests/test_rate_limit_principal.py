@@ -485,7 +485,7 @@ class TestConfig:
     )
     @pytest.mark.parametrize("value", [1, 1_000_000])
     def test_bounds_accepted(self, field, value):
-        assert getattr(InterceptorConfig(**{field: value}), field) == value
+        assert InterceptorConfig(**{field: value}).model_dump()[field] == value
 
     @pytest.mark.parametrize(
         "field", ["max_requests_per_minute", "max_sender_requests_per_minute"]
