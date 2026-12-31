@@ -68,7 +68,7 @@ pydantic==2.14.3
     # via
     #   fastapi
     #   qwed-a2a (pyproject.toml)
-pydantic-core==2.50.1
+pydantic-core==2.50.4
     # via pydantic
 pygments==2.21.0
     # via
