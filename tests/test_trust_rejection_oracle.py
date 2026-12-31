@@ -107,6 +107,10 @@ def _interceptor(crypto_service, tb) -> A2AVerificationInterceptor:
 
 
 PER_REQUEST_FIELDS = ("audit_trace_id", "attestation_jwt", "verified_at")
+PER_REQUEST_CLAIMS = frozenset({"jti", "iat", "exp"})
+QWED_CLAIMS = frozenset(
+    {"version", "verdict", "engine", "sender", "receiver", "deployment_id", "session_id"}
+)
 
 
 def _caller_view(data: dict) -> dict:
@@ -140,7 +144,9 @@ class TestUniformRejection:
         assert all(view == views[0] for view in views)
 
     async def test_attestation_claims_do_not_carry_the_cause(self, crypto_service):
-        shapes = set()
+        """Every claim except the per-request ones (jti, iat, exp) must be
+        equal across states, so no claim can carry the specific cause."""
+        stable = []
         for state, setup in REJECTION_STATES.items():
             tb = _boundary()
             setup(tb)
@@ -150,16 +156,14 @@ class TestUniformRejection:
             claims = pyjwt.decode(
                 verdict.attestation_jwt, options={"verify_signature": False}
             )
-            body = claims["qwed_a2a"]
-            shapes.add(
-                (
-                    tuple(sorted(claims)),
-                    tuple(sorted(body)),
-                    body.get("verdict"),
-                    body.get("engine"),
-                )
+            assert set(claims) == PER_REQUEST_CLAIMS | {"iss", "sub", "qwed_a2a"}
+            assert set(claims["qwed_a2a"]) == QWED_CLAIMS
+            assert claims["qwed_a2a"]["verdict"] == "blocked"
+            assert claims["qwed_a2a"]["engine"] == "trust_boundary"
+            stable.append(
+                {k: v for k, v in claims.items() if k not in PER_REQUEST_CLAIMS}
             )
-        assert len(shapes) == 1
+        assert all(claims == stable[0] for claims in stable)
 
     @pytest.mark.parametrize("word", LEAKY_WORDS)
     async def test_reason_has_no_detail(self, word):

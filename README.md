@@ -281,7 +281,7 @@ boundary.block_pair("agent-A", "agent-B")
 | 5 | Token bucket has tokens? | **RATE LIMITED** |
 | ✅ | All passed | **ALLOWED** |
 
-Every refusal reaches the caller as the same `blocked` verdict (engine `trust_boundary`, reason `Trust boundary violation: communication not permitted`), so callers cannot map the allowlist, scopes or rate limit by probing. The specific cause is logged server-side with the trace ID.
+Through the interceptor and `/a2a/intercept`, every refusal returns the same `blocked` verdict (engine `trust_boundary`, reason `Trust boundary violation: communication not permitted`), so the reason does not say which check failed. The specific cause is logged server-side with the trace ID. Whether a message is allowed or blocked is still visible to the caller. Direct `TrustBoundary.evaluate()` callers still get the detailed reason.
 
 ### Token-Bucket Rate Limiting
 
