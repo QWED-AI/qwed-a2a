@@ -4,6 +4,18 @@
 
 ### Security
 
+- [#131](https://github.com/QWED-AI/qwed-a2a/issues/131),
+  [#134](https://github.com/QWED-AI/qwed-a2a/issues/134) In `ci.yml`,
+  `codspeed.yml` and `sonar.yml`, the jobs that build or run a pull request's
+  code no longer hold secrets or `id-token`. `snyk.yml` still does
+  ([#201](https://github.com/QWED-AI/qwed-a2a/issues/201)).
+  - `ci.yml`: Mergify is removed (the CI Insights upload, `MERGIFY_TOKEN`
+    and the unused `.mergify.yml` auto-merge rule). Codecov uploads
+    tokenless.
+  - `codspeed.yml`: pull requests upload tokenless from a job without
+    `id-token`; pushes to `main` and manual runs keep OIDC.
+  - `sonar.yml`: tests and coverage run in a job without secrets; the scan
+    job with `SONAR_TOKEN` gets the coverage report as an artifact.
 - [#120](https://github.com/QWED-AI/qwed-a2a/issues/120) Rate limits are
   keyed on the authenticated sender.
   - New per-sender limit across all receivers,

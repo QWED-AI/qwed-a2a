@@ -6,13 +6,16 @@ on:
   pull_request:
     branches: [main]
 
+# The test job builds and runs the pull request's code, so it holds no
+# secrets and no id-token (#131).
+permissions:
+  contents: read
+
 jobs:
   test:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    env:
-      MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN }}
     strategy:
       matrix:
         python-version: ['3.11', '3.12']
@@ -40,25 +43,18 @@ jobs:
             --cov=src/qwed_a2a \
             --cov-report=xml \
             --cov-report=term-missing \
-            --tb=short \
-            --junitxml=test-results.xml
+            --tb=short
 
       - name: Upload coverage to Codecov
         if: matrix.python-version == '3.11'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v5
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+          # Tokenless: the repository is public and has no CODECOV_TOKEN.
           files: ./coverage.xml
+          disable_search: true
           flags: unittests
           name: qwed-a2a
           fail_ci_if_error: false
-
-      - name: Upload test results to Mergify CI Insights
-        uses: Mergifyio/gha-mergify-ci@3e27803e755f0cc9755dca391c0aefe8c08bfaea # v53
-        if: ${{ always() && env.MERGIFY_TOKEN != '' }}
-        with:
-          token: ${{ secrets.MERGIFY_TOKEN }}
-          report_path: test-results.xml
 
   lint:
     permissions:

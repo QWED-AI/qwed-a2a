@@ -8,20 +8,29 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
-  statuses: write
 
+# SonarCloud fails an analysis dated before the pull request's last one, which
+# happens when two pushes race. A new push cancels the older pull request run.
+concurrency:
+  group: sonar-${{ github.ref }} # refs/pull/<number>/merge for pull requests
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The coverage job runs the pull request's code, so it holds no secrets: a
+# step there could otherwise set BASH_ENV or PATH through $GITHUB_ENV and run
+# code inside a later step that has SONAR_TOKEN (#131). The scan job gets the
+# coverage report as an artifact and runs nothing from the checkout.
 jobs:
-  sonarcloud:
-    name: SonarCloud
+  coverage:
+    name: SonarCloud coverage
     runs-on: ubuntu-latest
     if: github.actor != 'dependabot[bot]'
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0  # full history for better analysis relevancy
           persist-credentials: false
 
       - name: Set up Python
@@ -42,6 +51,40 @@ jobs:
             --cov-report=xml \
             --cov-report=term-missing \
             --tb=short
+
+      - name: Keep the coverage report for the scan job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-coverage
+          path: coverage.xml
+          retention-days: 5
+
+  sonarcloud:
+    name: SonarCloud
+    needs: coverage
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]'
+    permissions:
+      contents: read
+      pull-requests: read # pull request decoration
+      statuses: write # analysis status on the commit
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # full history for better analysis relevancy
+          persist-credentials: false
+
+      # A pull request could commit coverage.xml as a symlink, and extraction
+      # would write through it; only the coverage job's report counts.
+      - name: Remove the report from the checkout
+        run: rm -rf coverage.xml
+
+      - name: Download the coverage report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-coverage
 
       - name: SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
