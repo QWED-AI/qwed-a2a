@@ -12,7 +12,7 @@ permissions:
 # SonarCloud fails an analysis dated before the pull request's last one, which
 # happens when two pushes race. A new push cancels the older pull request run.
 concurrency:
-  group: sonar-${{ github.event.pull_request.number || github.ref }}
+  group: sonar-${{ github.ref }} # refs/pull/<number>/merge for pull requests
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The coverage job runs the pull request's code, so it holds no secrets: a
