@@ -4,6 +4,12 @@
 
 ### Security
 
+- [#135](https://github.com/QWED-AI/qwed-a2a/issues/135) `.qwed.yml` no
+  longer suppresses QWED Security's `hardcoded-secret` rule for the whole of
+  `src/qwed_a2a/security/crypto.py`. A credential committed there is now
+  reported like anywhere else. The entry also lacked the keys QWED Security
+  now requires (`expires`, `approved_by`, `ticket`), which failed every push
+  scan on `main`.
 - [#131](https://github.com/QWED-AI/qwed-a2a/issues/131),
   [#134](https://github.com/QWED-AI/qwed-a2a/issues/134) In `ci.yml`,
   `codspeed.yml` and `sonar.yml`, the jobs that build or run a pull request's
