@@ -9,10 +9,9 @@
   `codspeed.yml` and `sonar.yml`, the jobs that build or run a pull request's
   code no longer hold secrets or `id-token`. `snyk.yml` still does
   ([#201](https://github.com/QWED-AI/qwed-a2a/issues/201)).
-  - `ci.yml`: the test job uploads its JUnit and coverage reports as
-    artifacts; a separate report job sends them to Mergify (with the job's
-    OIDC token, no `MERGIFY_TOKEN`) and Codecov (tokenless) without running
-    the pull request's code.
+  - `ci.yml`: Mergify is removed (the CI Insights upload, `MERGIFY_TOKEN`
+    and the unused `.mergify.yml` auto-merge rule). Codecov uploads
+    tokenless.
   - `codspeed.yml`: pull requests upload tokenless from a job without
     `id-token`; pushes to `main` and manual runs keep OIDC.
   - `sonar.yml`: tests and coverage run in a job without secrets; the scan
